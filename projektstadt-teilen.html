@@ -479,10 +479,48 @@ function normalize(p, id){
 }
 const partOf = (p, part) => !p ? null : !part ? p : part[0]==='a' ? (p.annexes[+part.slice(1)] || null) : (p.branch ? p.branch.arms[+part.slice(1)] || null : null);
 const offOf = (p, part) => part && part[0]==='b' && p && p.branch ? p.branch.at : 0;
-function ownerOf(u){
-  if (S.projects.get(u.id) === u) return u;
-  for (const p of S.projects.values()) if (p.annexes.includes(u) || (p.branch && p.branch.arms.includes(u))) return p;
-  return u;
+// finds the project a building part belongs to. Parts are matched by id as well, because after fresh
+// data arrives from the server an edit may still hold the previous copy of a branch or annex.
+function resolveOwner(u){
+  if (!u.kind) return u;                                   // a project itself
+  for (const p of S.projects.values()){
+    const list = p.annexes.concat(p.branch ? p.branch.arms : []);
+    if (list.includes(u)) return p;
+    const k = list.findIndex(a=>a.id===u.id);
+    if (k >= 0){                                           // older copy: put the edited part back in place
+      if (k < p.annexes.length) p.annexes[k] = u; else p.branch.arms[k - p.annexes.length] = u;
+      return p;
+    }
+  }
+  return null;                                             // a part without its project is never saved on its own
+}
+function ownerOf(u){ return resolveOwner(u) || u; }
+// repairs data from an earlier bug: a branch/annex that was saved as a project of its own
+function repairStrayParts(){
+  let fixed = 0;
+  for (const p of Array.from(S.projects.values())){
+    for (const unit of p.annexes.concat(p.branch ? p.branch.arms : [])){
+      const stray = S.projects.get(unit.id);
+      if (!stray || stray === p) continue;
+      const n = Math.min(unit.stepData.length, stray.stepData.length);
+      for (let i=0;i<n;i++){
+        const a = unit.stepData[i], b = stray.stepData[i];
+        const bn = (b.notes||'').trim(), an = (a.notes||'').trim();
+        if (bn && bn !== an) a.notes = an ? an+'\n\n'+bn : b.notes;
+        for (const key of ['checklist','links','images','files','docs']){
+          const have = new Set(a[key].map(x=>x.id));
+          b[key].forEach(x=>{ if (!have.has(x.id)) a[key].push(x); });
+        }
+        if (!a.doneAt && b.doneAt) a.doneAt = b.doneAt;
+      }
+      if (stray.step > unit.step && stray.step <= nSteps(unit)) unit.step = stray.step;
+      S.projects.delete(stray.id); fixed++;
+      if (S.mode === 'db'){ clearTimeout(pending.get(stray.id)); pending.delete(stray.id); deleted.add(stray.id); db.doc('projects/'+stray.id).delete().catch(()=>{}); }
+      persist(p);
+    }
+  }
+  if (fixed){ if (S.mode !== 'db') saveLocal(); toast(fixed===1 ? 'Ein doppelt gespeicherter Gebäudeteil wurde repariert und zurück an sein Projekt gehängt.' : fixed+' doppelt gespeicherte Gebäudeteile wurden repariert.'); }
+  return fixed;
 }
 const nSteps = p => p.steps.length;
 const stepName = (p,i) => p.steps[i] || '';
@@ -527,7 +565,8 @@ const deleted = new Set();
 
 function setSave(txt){ $('#saveState').textContent = txt; }
 function persist(u){
-  const p = ownerOf(u);
+  const p = resolveOwner(u);
+  if (!p) return;
   p.updatedAt = Date.now();
   S.projects.set(p.id, p);
   if (S.mode === 'db'){
@@ -2328,7 +2367,8 @@ function updateStats(){
 
 let panelDirty = false;
 function dataChanged(){
-  if (!S.loaded){ S.loaded = true; $('#loading').hidden = true; fixLots(); migrate(); syncBuildings(); flyHome(); }
+  if (!S.loaded){ S.loaded = true; $('#loading').hidden = true; repairStrayParts(); fixLots(); migrate(); syncBuildings(); flyHome(); }
+  else if (repairStrayParts()) syncBuildings();
   else syncBuildings();
   $('#empty').hidden = S.projects.size > 0;
   updateStats();
