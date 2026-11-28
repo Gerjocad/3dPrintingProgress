@@ -1591,6 +1591,11 @@ function applyCutaway(){
   const animate = !reduceMotion && newKey !== prevKey;
   cut.lastKey = newKey;
   if (newKey !== prevKey){ S.clipAsk = false; if (!$('#clipEd').hidden) closeClipEd(); }
+  // same floor, building not rebuilt: keep interior and clipboard, only refresh what is written on it
+  if (newKey && newKey === prevKey && cut.clip && cut.interior && cut.clip.fg === selB.parts[selPt].floors[S.selStep] && cut.interior.parent === cut.clip.fg){
+    repaintClipboard(partOf(p, selPt) || p, S.selStep, offOf(p, selPt));
+    return;
+  }
   if (cut.interior){
     const old = cut.interior; cut.interior = null;
     if (animate){ old.traverse(o=>{ if (o.isMesh) fadeMesh(o, 0, 380); }); setTimeout(()=>{ old.parent && old.parent.remove(old); disposeGroup(old); }, 420); }
@@ -1909,18 +1914,35 @@ function makeClipboard(u, i, off){
   // always in front: nothing in the city (e.g. the crane) may cut through the clipboard
   g.renderOrder = 999;
   g.traverse(o=>{ if (o.material){ o.material.depthTest = false; o.material.depthWrite = false; o.renderOrder = 999 + (o===face ? 2 : o===clip ? 3 : 1); } });
-  // photos load in after the board appears
   const token = {};
   g.userData.token = token;
-  if (!S.clipAsk) slots.forEach(s=>{
+  paintPhotos(g, cv, slots);
+  return g;
+}
+// photos on the clipboard: images already loaded are drawn right away (no grey flash), others load in
+const photoCache = new Map();   // ref id -> loaded Image
+function paintPhotos(g, cv, slots){
+  if (S.clipAsk) return;
+  const tex = g.userData.tex, token = g.userData.token;
+  slots.forEach(s=>{
+    const cached = photoCache.get(s.ref.id);
+    if (cached){ drawPolaroid(cv.getContext('2d'), s, cached); tex.needsUpdate = true; return; }
     fileUrl(s.ref).then(url=>{
       if (!url) return;
       const img = new Image();
-      img.onload = () => { if (g.userData.token!==token) return; drawPolaroid(cv.getContext('2d'), s, img); tex.needsUpdate = true; };
+      img.onload = () => { photoCache.set(s.ref.id, img); if (g.userData.token!==token) return; drawPolaroid(cv.getContext('2d'), s, img); tex.needsUpdate = true; };
       img.src = url;
     }).catch(()=>{});
   });
-  return g;
+}
+// same floor, new content: repaint the clipboard in place instead of rebuilding it
+function repaintClipboard(u, i, off){
+  const g = cut.clip.g;
+  const {cv, slots, hots} = clipboardCanvas(u, i, off);
+  g.userData.token = {};
+  g.userData.tex.image = cv; g.userData.tex.needsUpdate = true;
+  g.userData.hots = hots;
+  paintPhotos(g, cv, slots);
 }
 function removeClipboard(){
   if (!cut.clip) return;
