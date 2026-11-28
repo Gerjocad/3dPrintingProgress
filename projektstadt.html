@@ -124,6 +124,14 @@ button,input,textarea,select{font:inherit;color:inherit}
 .vers{margin-top:12px}
 .vers .meta{white-space:normal}
 .rows-inline{display:grid;gap:6px}
+.floor-nav{position:fixed;z-index:30;left:max(16px,env(safe-area-inset-left,0px));top:50%;transform:translateY(-50%);display:grid;justify-items:center;gap:8px}
+.fn-btn{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:var(--shadow);color:var(--fg);cursor:pointer;transition:transform .15s ease, background-color .15s ease}
+.fn-btn svg{width:30px;height:30px}
+.fn-btn:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--accent-ink);transform:scale(1.06)}
+.fn-btn:active:not(:disabled){transform:scale(.96)}
+.fn-btn:disabled{opacity:.35;cursor:default}
+.fn-tag{font:600 13px var(--f-mono);background:var(--fg);color:var(--bg);padding:3px 9px;border-radius:6px;box-shadow:var(--shadow)}
+@media (max-width:760px){ .floor-nav{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);transform:none;grid-auto-flow:column;align-items:center} .fn-btn{width:52px;height:52px} .fn-btn svg{width:24px;height:24px} body.panel-open .floor-nav{display:none} }
 .row .idle{color:var(--warn);font-weight:600}
 .skipped{margin-top:10px;font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;border:1px dashed var(--line);border-radius:10px;padding:8px 10px}
 .skipped b{color:var(--fg)}
@@ -315,6 +323,11 @@ pre.json{max-height:40vh;overflow:auto;background:var(--surface-2);border-radius
 </aside>
 
 <div id="clipEd" class="clip-ed" hidden role="dialog" aria-label="Auf dem Klemmbrett bearbeiten"></div>
+<nav id="floorNav" class="floor-nav" hidden aria-label="Etage wechseln">
+  <button id="fnUp" class="fn-btn" aria-label="Eine Etage höher"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <span id="fnTag" class="fn-tag"></span>
+  <button id="fnDown" class="fn-btn" aria-label="Eine Etage tiefer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+</nav>
 <div id="tooltip" hidden></div>
 <div id="loading" class="center-card float"><h2>Stadt wird geladen …</h2><p id="loadingMsg">Deine Projekte werden abgerufen.</p></div>
 <div id="empty" class="center-card float" hidden>
@@ -1544,7 +1557,33 @@ function updateAnims(now){
 const selRing = new THREE.Mesh(new THREE.RingGeometry(6.3,6.9,48), M.sel); selRing.rotation.x=-Math.PI/2; selRing.visible=false; scene.add(selRing);
 let selOutline = null;
 const selPart = b => b && (b.parts[S.selPart] || b.parts['']);
+// big up/down buttons on the left while a floor is open
+function floorNavState(){
+  const b = S.selId && buildings.get(S.selId), pt = b && selPart(b), u = curP();
+  if (!pt || !u) return null;
+  return {u, i:S.selStep, built:pt.floors.length};
+}
+function updateFloorNav(){
+  const nav = $('#floorNav'), st = floorNavState();
+  if (!st || st.i >= st.built){ nav.hidden = true; return; }
+  const {u, i, built} = st;
+  nav.hidden = false;
+  $('#fnTag').textContent = uTag(i);
+  const up = $('#fnUp'), dn = $('#fnDown');
+  up.disabled = i >= built-1; dn.disabled = i <= 0;
+  up.title = up.disabled ? 'Oberste Etage' : 'Hoch: '+uTag(i+1)+' · '+stepName(u,i+1);
+  dn.title = dn.disabled ? 'Unterste Etage' : 'Runter: '+uTag(i-1)+' · '+stepName(u,i-1);
+}
+function goFloor(d){
+  const st = floorNavState(); if (!st) return;
+  const j = st.i + d; if (j < 0 || j >= st.built) return;
+  S.selStep = j; S.stepAnim = true;
+  renderPanel(); updateSelectionMarker(); flyToSel(j);
+}
+$('#fnUp').addEventListener('click', ()=>goFloor(1));
+$('#fnDown').addEventListener('click', ()=>goFloor(-1));
 function updateSelectionMarker(){
+  updateFloorNav();
   if (selOutline){ if (selOutline.parent) selOutline.parent.remove(selOutline); selOutline.geometry.dispose(); selOutline=null; }
   const b = S.selId && buildings.get(S.selId);
   if (!b){ selRing.visible=false; applyCutaway(); return; }
@@ -3336,6 +3375,9 @@ $('#menu').addEventListener('click', async e=>{
 });
 
 document.addEventListener('keydown', e=>{
+  if ((e.key==='ArrowUp' || e.key==='ArrowDown') && S.selId && $('#modal').hidden && $('#clipEd').hidden && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')){
+    e.preventDefault(); goFloor(e.key==='ArrowUp' ? 1 : -1); return;
+  }
   if (e.key!=='Escape') return;
   if (!$('#clipEd').hidden) closeClipEd();
   else if (!$('#modal').hidden) closeModal();
